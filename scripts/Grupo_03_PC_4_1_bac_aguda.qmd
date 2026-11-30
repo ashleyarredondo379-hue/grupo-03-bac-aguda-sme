@@ -1,0 +1,228 @@
+---
+title: "GRUPO 03 PC_4_1_bac_aguda"
+author:
+  - "Tatiana Mayte Rojas Morales"
+  - "Ashley Nicole Arredondo Juárez"
+  - "Génesis kassandra Vaca Gómez"
+  - "Cielito Crystel Espichan Bruno"
+  - "Humberto Jesús Maidana Palaci"
+---
+
+**Curso:** Sistematización y métodos estadísticos  
+**Docente:** Dr. Castro López, Segundo Vicente  
+**Sección:** Martes
+
+## 1. Pregunta y procedimiento
+
+¿Qué perfiles similares de edad y mediciones de laboratorio se pueden reconocer en la base bac_aguda? Se aplican agrupamiento jerárquico con Ward.D2, k-means y componentes principales (PCA).
+
+Se seleccionan edad, porcentaje de neutrófilos en sangre, leucocitos en líquido cefalorraquídeo (LCR) y proteína en LCR. El diagnóstico de meningitis bacteriana aguda no participa en la formación de grupos. Se trata de un análisis exploratorio de similitud, sin una respuesta clínica que se intente predecir.
+
+## 2. Importación y datos disponibles
+
+```{r}
+#| label: preparacion
+library(ggplot2)
+library(knitr)
+library(cluster)
+numero <- function(x, digitos = 2) {
+  formatC(x, format = "f", digits = digitos, decimal.mark = ",")
+}
+porcentaje <- function(x) paste0(numero(100 * x), " %")
+theme_set(theme_minimal(base_size = 12))
+```
+
+```{r}
+#| label: importar-base
+documento <- knitr::current_input(dir = TRUE)
+if ((length(documento) != 1L || is.na(documento) || !nzchar(documento)) &&
+    interactive() && requireNamespace("rstudioapi", quietly = TRUE) &&
+    rstudioapi::isAvailable()) {
+  documento <- tryCatch(rstudioapi::getSourceEditorContext()$path,
+                       error = function(e) "")
+}
+ubicaciones <- getwd()
+if (length(documento) == 1L && !is.na(documento) && nzchar(documento)) {
+  ubicaciones <- unique(c(dirname(documento), ubicaciones))
+}
+subcarpetas <- c("data", "data_para_estudiantes", "data_para_estudiantes_martes")
+carpetas <- unique(unlist(lapply(ubicaciones, function(d) {
+  raices <- unique(c(d, dirname(d), dirname(dirname(d))))
+  c(raices, unlist(lapply(raices, function(r) file.path(r, subcarpetas))))
+})))
+rutas <- file.path(carpetas, "bac_aguda.csv")
+disponibles <- rutas[file.exists(rutas)]
+if (!length(disponibles)) stop("No se encontró bac_aguda.csv en las carpetas del proyecto.")
+base <- read.csv(disponibles[1], fileEncoding = "UTF-8",
+                 check.names = FALSE, stringsAsFactors = FALSE,
+                 na.strings = c("", "NA"))
+variables <- c("edad", "neutrofilos_sangre_pct", "leucocitos_lcr", "proteina_lcr")
+etiquetas <- c("Edad", "Neutrófilos en sangre (%)", "Leucocitos en LCR", "Proteína en LCR")
+stopifnot(all(variables %in% names(base)),
+          all(vapply(base[variables], is.numeric, logical(1))))
+datos <- base[variables]
+kable(data.frame(Variable = etiquetas, Observados = colSums(!is.na(datos)),
+                 Faltantes = colSums(is.na(datos)),
+                 Porcentaje_faltante = porcentaje(colMeans(is.na(datos)))),
+      row.names = FALSE, caption = "Información disponible por variable")
+incluidos <- complete.cases(datos)
+analisis <- datos[incluidos, , drop = FALSE]
+rownames(analisis) <- which(incluidos)
+stopifnot(all(is.finite(as.matrix(analisis))), all(analisis$edad >= 0),
+          all(analisis$neutrofilos_sangre_pct >= 0),
+          all(analisis$neutrofilos_sangre_pct <= 100),
+          all(analisis$leucocitos_lcr >= 0), all(analisis$proteina_lcr > 0))
+kable(data.frame(Situacion = c("Registros originales", "Incluidos: cuatro variables completas",
+                              "Excluidos por al menos un faltante"),
+                 Registros = c(nrow(base), sum(incluidos), sum(!incluidos))),
+      caption = "Selección de registros para el agrupamiento")
+```
+
+De los `r nrow(base)` registros se incluyen `r nrow(analisis)` con las cuatro variables completas y se excluyen `r sum(!incluidos)`. Los faltantes por variable se solapan y no deben sumarse como personas distintas. No se reemplazan por ceros ni por promedios.
+
+La proteína en LCR presenta la mayor ausencia. Trabajar con casos completos puede cambiar la composición de los perfiles. Por eso los resultados se refieren a los registros incluidos y no necesariamente a toda la base. En la PC 4.2 se estudia por separado la imputación múltiple.
+
+## 3. Transformación y estandarización
+
+Los leucocitos y la proteína en LCR tienen distribuciones muy asimétricas. Para reducir el peso de sus valores más altos se usa el logaritmo natural de uno más el valor, `log1p(x)`. Esta transformación admite leucocitos iguales a cero. Se conserva una copia con las unidades originales para describir los grupos.
+
+Después se estandarizan las cuatro variables: se resta su media y se divide entre su desviación estándar muestral. Así, una unidad representa una desviación estándar. La transformación y el escalamiento afectan las distancias y, por tanto, forman parte de la definición de los perfiles.
+
+```{r}
+#| label: transformar-escalar
+transformado <- analisis
+transformado$leucocitos_lcr <- log1p(transformado$leucocitos_lcr)
+transformado$proteina_lcr <- log1p(transformado$proteina_lcr)
+stopifnot(all(vapply(transformado, sd, numeric(1)) > 0))
+escalado <- scale(transformado)
+kable(head(analisis), digits = 2, col.names = etiquetas,
+      caption = "Primeros seis registros incluidos: valores originales")
+kable(head(escalado), digits = 2,
+      col.names = c("Edad z", "Neutrófilos z", "Log(1 + leucocitos) z", "Log(1 + proteína) z"),
+      caption = "Los mismos registros: escala utilizada para las distancias")
+distancias <- dist(escalado, method = "euclidean")
+```
+
+Un valor estandarizado positivo está por encima de la media de la variable transformada y uno negativo está por debajo. Una distancia euclidiana pequeña indica mayor similitud conjunta. El número de caso, las variables administrativas y las categorías no entran en este cálculo.
+
+## 4. Número de grupos
+
+Se comparan soluciones con uno a ocho grupos. La suma de cuadrados interna (WSS) disminuye al añadir grupos. La silueta media evalúa su separación: valores cercanos a 1 indican mejor separación, cercanos a cero indican solapamiento y negativos señalan asignaciones próximas a otro grupo. Para un solo grupo no se define la silueta.
+
+```{r}
+#| label: evaluar-k
+modelos <- lapply(1:8, function(k) {
+  set.seed(123)
+  kmeans(escalado, centers = k, nstart = 50, iter.max = 100)
+})
+stopifnot(all(vapply(modelos, function(m) is.null(m$ifault) || m$ifault == 0, logical(1))))
+siluetas <- c(NA_real_, vapply(modelos[2:8], function(m) {
+  mean(cluster::silhouette(m$cluster, distancias)[, "sil_width"])
+}, numeric(1)))
+evaluacion <- data.frame(k = 1:8,
+                         WSS = vapply(modelos, function(m) m$tot.withinss, numeric(1)),
+                         Silueta_media = siluetas)
+k_elegido <- evaluacion$k[which.max(evaluacion$Silueta_media)]
+kable(evaluacion, digits = 3, caption = "Comparación de soluciones de k-means")
+```
+
+```{r}
+#| label: grafico-codo
+#| fig-cap: "Suma de cuadrados interna por número de grupos. La línea señala la solución elegida."
+ggplot(evaluacion, aes(k, WSS)) +
+  geom_line(color = "#246D9A") + geom_point(color = "#246D9A", size = 2.5) +
+  geom_vline(xintercept = k_elegido, linetype = 2, color = "#B96019") +
+  scale_x_continuous(breaks = 1:8) +
+  labs(x = "Número de grupos (k)", y = "Suma de cuadrados interna (WSS)")
+```
+
+Se eligen `r k_elegido` grupos porque alcanzan la mayor silueta media entre las soluciones evaluadas: `r numero(siluetas[k_elegido], 3)`. La separación es limitada; este criterio no demuestra que existan categorías clínicas naturales ni que la elección sea única.
+
+## 5. Agrupamiento jerárquico
+
+Ward.D2 une progresivamente registros y grupos intentando minimizar el incremento de variación interna. Se corta el árbol en el mismo número de grupos seleccionado para k-means.
+
+```{r}
+#| label: dendrograma
+#| fig-cap: "Dendrograma de Ward.D2. Los rectángulos indican el corte elegido."
+arbol <- hclust(distancias, method = "ward.D2")
+grupo_ward <- cutree(arbol, k = k_elegido)
+plot(arbol, labels = FALSE, hang = -1,
+     main = "Perfiles de edad y laboratorio en bac_aguda",
+     xlab = "Registros ordenados por el árbol", ylab = "Altura de fusión", sub = "")
+rect.hclust(arbol, k = k_elegido, border = "#246D9A")
+```
+
+Cada extremo inferior representa un registro. Las uniones altas implican mayor costo de fusión según Ward. El eje horizontal indica el orden del árbol, no el tiempo ni la gravedad de la enfermedad.
+
+## 6. K-means y descripción de los perfiles
+
+Se utiliza semilla 123 y 50 inicializaciones para reproducir la búsqueda. Entre esas inicializaciones se conserva la que tiene menor WSS. Las etiquetas de los grupos son arbitrarias y no representan una escala de gravedad.
+
+```{r}
+#| label: perfiles-kmeans
+km <- modelos[[k_elegido]]
+sil <- cluster::silhouette(km$cluster, distancias)
+kable(data.frame(Grupo = seq_len(k_elegido), Registros = km$size,
+                 Porcentaje = porcentaje(km$size / nrow(analisis))),
+      caption = "Distribución de registros según k-means")
+centros <- km$centers
+colnames(centros) <- c("Edad", "Neutrófilos", "Log(1 + leucocitos)", "Log(1 + proteína)")
+kable(centros, digits = 2, caption = "Centros estandarizados de los grupos")
+medianas <- aggregate(analisis, list(Grupo = km$cluster), median)
+kable(medianas, digits = 2, col.names = c("Grupo", etiquetas),
+      caption = "Medianas de los perfiles en las unidades originales")
+```
+
+Los grupos tienen `r paste(km$size, collapse = ", ")` registros. La tabla de centros permite comparar las posiciones relativas en las variables utilizadas. La tabla de medianas vuelve a las unidades originales y resume el registro típico de cada perfil sin que los valores más altos dominen el resumen.
+
+El grupo `r medianas$Grupo[which.max(medianas$edad)]` presenta la mayor mediana de edad (`r numero(max(medianas$edad))`). El grupo `r medianas$Grupo[which.max(medianas$leucocitos_lcr)]` alcanza la mayor mediana de leucocitos en LCR (`r numero(max(medianas$leucocitos_lcr))`) y el grupo `r medianas$Grupo[which.max(medianas$proteina_lcr)]` la mayor mediana de proteína (`r numero(max(medianas$proteina_lcr))`). Son comparaciones descriptivas entre perfiles, sin atribuirles un diagnóstico.
+
+Hay `r sum(sil[, "sil_width"] < 0)` registros con silueta negativa. Esto indica que algunas asignaciones son próximas a otros grupos y refuerza el carácter exploratorio del resultado.
+
+```{r}
+#| label: comparar-metodos
+kable(table(Ward = grupo_ward, Kmeans = km$cluster),
+      col.names = paste("K-means", seq_len(k_elegido)),
+      caption = "Comparación de las asignaciones de Ward.D2 y k-means")
+```
+
+Cada celda cuenta registros con ambas asignaciones. No se interpreta la diagonal como una tasa de aciertos, porque los números de grupo no tienen equivalencia automática entre métodos. Ward conserva las fusiones anteriores; k-means puede reasignar registros mientras ajusta los centros.
+
+## 7. Componentes principales
+
+PCA transforma las cuatro variables estandarizadas en componentes que resumen su variación. Aquí se usan las primeras dos para representar los perfiles. K-means se ajustó con las cuatro variables, no únicamente con estos dos ejes.
+
+```{r}
+#| label: pca
+pca <- prcomp(escalado, center = FALSE, scale. = FALSE)
+varianza <- pca$sdev^2 / sum(pca$sdev^2)
+kable(data.frame(Componente = paste0("CP", seq_along(varianza)),
+                 Variacion = porcentaje(varianza),
+                 Acumulada = porcentaje(cumsum(varianza))),
+      caption = "Variación explicada por las componentes principales")
+```
+
+```{r}
+#| label: grafico-pca
+#| fig-cap: "Registros proyectados en las dos primeras componentes, coloreados según k-means."
+vista <- data.frame(CP1 = pca$x[, 1], CP2 = pca$x[, 2], Grupo = factor(km$cluster))
+ggplot(vista, aes(CP1, CP2, color = Grupo)) +
+  geom_point(alpha = 0.7, size = 2) + coord_equal() +
+  labs(x = paste0("CP1 (", numero(100 * varianza[1]), " %)"),
+       y = paste0("CP2 (", numero(100 * varianza[2]), " %)"))
+```
+
+El plano representa `r porcentaje(sum(varianza[1:2]))` de la variación y omite el resto. Los puntos próximos tienen perfiles parecidos en esta proyección, aunque no reproduce todas las distancias del espacio original. El solapamiento es compatible con la silueta limitada.
+
+## 8. Conclusiones
+
+Se identificaron `r k_elegido` perfiles exploratorios entre los `r nrow(analisis)` registros completos de bac_aguda, mediante edad y tres mediciones de laboratorio. Se transformaron los leucocitos y la proteína en LCR antes de estandarizar las cuatro variables.
+
+La silueta media de `r numero(siluetas[k_elegido], 3)` muestra una separación limitada. Ward.D2 y k-means permiten comparar distintas particiones; PCA resume visualmente su distribución. Los perfiles dependen de las variables, las transformaciones, el número de grupos y la exclusión de registros incompletos. No constituyen diagnósticos ni categorías de tratamiento.
+
+## 9. Fuentes
+
+- Base bac_aguda.csv del grupo 03, conservada sin cambios.
+- Guía del curso de la semana 13: agrupamiento jerárquico, k-means y componentes principales.
+- Documentación de R disponible con `help("scale")`, `help("hclust")`, `help("kmeans")`, `help("prcomp")` y `help("silhouette", package = "cluster")`.
