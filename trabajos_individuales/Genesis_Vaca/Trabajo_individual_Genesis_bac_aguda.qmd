@@ -1,0 +1,199 @@
+---
+title: "Glucosa y proteína en líquido cefalorraquídeo: análisis de su asociación"
+author: "Génesis Kassandra Vaca Gómez"
+---
+
+**Curso:** Sistematización y métodos estadísticos  
+**Docente:** Dr. Castro López, Segundo Vicente  
+**Sección:** Martes
+
+## 1. Pregunta y objetivos
+
+¿Qué relación existe entre la glucosa y la proteína en líquido cefalorraquídeo (LCR) en los registros de la base bac_aguda?
+
+El objetivo general es describir la asociación entre estas dos mediciones. Los objetivos específicos son identificar la información disponible, resumir sus distribuciones y estimar la correlación de Spearman. Se realiza un análisis secundario y observacional de la base asignada al grupo 03.
+
+## 2. Base y variables del estudio
+
+Se seleccionan `glucosa_lcr` y `proteina_lcr`. Ambas son variables cuantitativas y se expresan en mg/dL, según el [diccionario ABM de Vanderbilt](https://hbiostat.org/data/repo/cabm). El diagnóstico de meningitis no se utiliza para seleccionar ni dividir los registros: la pregunta se refiere a la relación entre dos mediciones de laboratorio.
+
+```{r}
+#| label: preparacion
+library(ggplot2)
+library(knitr)
+numero <- function(x, digitos = 2) {
+  formatC(x, format = "f", digits = digitos, decimal.mark = ",")
+}
+valor_p <- function(x) if (x < 0.001) "< 0,001" else numero(x, 4)
+theme_set(theme_minimal(base_size = 12))
+```
+
+```{r}
+#| label: importar-base
+documento <- knitr::current_input(dir = TRUE)
+if ((length(documento) != 1L || is.na(documento) || !nzchar(documento)) &&
+    interactive() && requireNamespace("rstudioapi", quietly = TRUE) &&
+    rstudioapi::isAvailable()) {
+  documento <- rstudioapi::getSourceEditorContext()$path
+}
+raices <- getwd()
+if (length(documento) == 1L && !is.na(documento) && nzchar(documento)) {
+  raices <- unique(c(dirname(documento), raices))
+}
+raices <- unique(c(raices, dirname(raices), dirname(dirname(raices))))
+carpetas <- unique(c(raices, file.path(raices, "data"),
+                    file.path(raices, "datos"),
+                    file.path(raices, "data_para_estudiantes"),
+                    file.path(raices, "data_para_estudiantes_martes")))
+rutas <- file.path(carpetas, "bac_aguda.csv")
+disponibles <- rutas[file.exists(rutas)]
+if (!length(disponibles)) stop("Conserva bac_aguda.csv junto al QMD o en la carpeta data del proyecto.")
+base <- read.csv(disponibles[1], fileEncoding = "UTF-8",
+                 na.strings = c("", "NA"), check.names = FALSE,
+                 stringsAsFactors = FALSE)
+variables <- c("glucosa_lcr", "proteina_lcr")
+stopifnot(all(variables %in% names(base)),
+          all(vapply(base[variables], is.numeric, logical(1))))
+stopifnot(all(is.finite(na.omit(base$glucosa_lcr))),
+          all(is.finite(na.omit(base$proteina_lcr))),
+          all(na.omit(base$glucosa_lcr) >= 0),
+          all(na.omit(base$proteina_lcr) > 0))
+glucosa <- base$glucosa_lcr[!is.na(base$glucosa_lcr)]
+proteina <- base$proteina_lcr[!is.na(base$proteina_lcr)]
+incluidos <- complete.cases(base[variables])
+pares <- base[incluidos, variables, drop = FALSE]
+```
+
+El archivo contiene `r nrow(base)` registros y `r ncol(base)` variables. La importación reconoce los valores faltantes como `NA`; no los reemplaza por cero. Se conservan los ceros que ya estaban registrados en glucosa y no se elimina ningún valor alto por considerarlo extremo. El CSV original permanece sin cambios.
+
+## 3. Disponibilidad de la información
+
+```{r}
+#| label: datos-faltantes
+disponibilidad <- data.frame(
+  Variable = c("Glucosa en LCR", "Proteína en LCR"),
+  Observados = colSums(!is.na(base[variables])),
+  Faltantes = colSums(is.na(base[variables])),
+  Porcentaje_faltante = 100 * colMeans(is.na(base[variables])))
+kable(disponibilidad, digits = 2, row.names = FALSE,
+      col.names = c("Variable", "Observados", "Faltantes", "% faltante"),
+      caption = "Cuadro 1. Datos disponibles por variable; denominador: 581 registros")
+```
+
+La glucosa tiene `r length(glucosa)` valores observados y `r sum(is.na(base$glucosa_lcr))` faltantes. La proteína tiene `r length(proteina)` valores observados y `r sum(is.na(base$proteina_lcr))` faltantes. La mayor ausencia corresponde a la proteína en LCR (`r numero(100 * mean(is.na(base$proteina_lcr)))` %).
+
+Los faltantes de ambas variables pueden pertenecer a un mismo registro. Para saber cuántos se incluyen en la correlación, se revisa su disponibilidad conjunta.
+
+```{r}
+#| label: seleccion-pares
+g_observada <- !is.na(base$glucosa_lcr)
+p_observada <- !is.na(base$proteina_lcr)
+flujo <- data.frame(
+  Situacion = c("Ambas mediciones disponibles", "Solo glucosa disponible",
+                "Solo proteína disponible", "Ninguna de las dos disponible"),
+  Registros = c(sum(g_observada & p_observada), sum(g_observada & !p_observada),
+                sum(!g_observada & p_observada), sum(!g_observada & !p_observada)))
+flujo$Porcentaje <- 100 * flujo$Registros / nrow(base)
+stopifnot(sum(flujo$Registros) == nrow(base))
+kable(flujo, digits = 2, row.names = FALSE,
+      col.names = c("Situación", "Registros", "% de la base"),
+      caption = "Cuadro 2. Disponibilidad conjunta de glucosa y proteína en LCR")
+```
+
+La asociación se calcula con `r nrow(pares)` pares completos, equivalentes al `r numero(100 * nrow(pares) / nrow(base))` % de la base. Quedan fuera `r sum(!incluidos)` registros por faltar al menos una medición. No se imputan valores. Si la ausencia de información está relacionada con las mediciones o con otras características de los pacientes, la asociación entre los registros completos puede diferir de la asociación en toda la base.
+
+## 4. Descripción de las mediciones
+
+Se presentan media, desviación estándar (DE), mediana, cuartiles y rango. La mediana y el intervalo entre Q1 y Q3 describen el centro y la dispersión sin depender tanto de los valores altos. El resumen de todos los valores observados utiliza un número diferente de registros para cada variable; el resumen de los pares utiliza exactamente los mismos registros en ambas.
+
+```{r}
+#| label: resumen-mediciones
+resumen <- function(x) {
+  data.frame(N = length(x), Media = mean(x), DE = sd(x), Mediana = median(x),
+             Q1 = unname(quantile(x, 0.25)), Q3 = unname(quantile(x, 0.75)),
+             Minimo = min(x), Maximo = max(x))
+}
+descriptivos <- rbind(
+  cbind(Variable = "Glucosa", Conjunto = "Todos los observados", resumen(glucosa)),
+  cbind(Variable = "Proteína", Conjunto = "Todos los observados", resumen(proteina)),
+  cbind(Variable = "Glucosa", Conjunto = "Pares completos", resumen(pares$glucosa_lcr)),
+  cbind(Variable = "Proteína", Conjunto = "Pares completos", resumen(pares$proteina_lcr)))
+kable(descriptivos, digits = 2, row.names = FALSE,
+      caption = "Cuadro 3. Glucosa y proteína en LCR, expresadas en mg/dL")
+```
+
+La glucosa observada tiene mediana de `r numero(median(glucosa))` mg/dL y el 50 % central se encuentra entre `r numero(quantile(glucosa, 0.25))` y `r numero(quantile(glucosa, 0.75))` mg/dL. La proteína tiene mediana de `r numero(median(proteina))` mg/dL, mientras que su media alcanza `r numero(mean(proteina))` mg/dL. La diferencia entre estas dos medidas y el máximo de `r numero(max(proteina))` mg/dL muestran una distribución de proteína con una cola hacia valores altos.
+
+```{r}
+#| label: histograma-glucosa
+#| fig-cap: "Figura 1. Distribución de los 452 valores observados de glucosa en LCR."
+ggplot(data.frame(glucosa = glucosa), aes(x = glucosa)) +
+  geom_histogram(binwidth = 10, boundary = 0, fill = "#247A70", color = "white") +
+  geom_vline(xintercept = median(glucosa), linetype = 2, color = "#964C30") +
+  labs(x = "Glucosa en LCR (mg/dL)", y = "Número de registros")
+```
+
+Cada barra abarca 10 mg/dL. La línea discontinua indica la mediana. El gráfico muestra toda la glucosa disponible, incluso cuando falta proteína.
+
+```{r}
+#| label: histograma-proteina
+#| fig-cap: "Figura 2. Distribución de los 332 valores observados de proteína en LCR, en escala logarítmica."
+ggplot(data.frame(proteina = proteina), aes(x = proteina)) +
+  geom_histogram(bins = 18, fill = "#964C30", color = "white") +
+  scale_x_log10(breaks = c(1, 10, 100, 1000), labels = c("1", "10", "100", "1000")) +
+  geom_vline(xintercept = median(proteina), linetype = 2, color = "#247A70") +
+  labs(x = "Proteína en LCR (mg/dL; escala log10)", y = "Número de registros")
+```
+
+Se utiliza una escala logarítmica para mostrar en el mismo gráfico las concentraciones bajas y altas de proteína. Pasar de 10 a 100 equivale a multiplicar por diez, al igual que pasar de 100 a 1000. Las barras cubren intervalos iguales en la escala logarítmica, no intervalos iguales de mg/dL. La línea discontinua señala la mediana; el cambio de escala no elimina observaciones ni modifica el CSV.
+
+## 5. Exploración de la asociación
+
+```{r}
+#| label: dispersion-pares
+#| fig-cap: "Figura 3. Glucosa y proteína en LCR en los 320 pares completos. Cada punto representa un registro."
+ggplot(pares, aes(x = glucosa_lcr, y = proteina_lcr)) +
+  geom_point(color = "#247A70", alpha = 0.5, size = 2) +
+  scale_y_log10(breaks = c(1, 10, 100, 1000), labels = c("1", "10", "100", "1000")) +
+  labs(x = "Glucosa en LCR (mg/dL)", y = "Proteína en LCR (mg/dL; escala log10)")
+```
+
+La nube de puntos sugiere una relación inversa: concentraciones mayores de proteína tienden a acompañarse de concentraciones menores de glucosa. Sin embargo, existe dispersión considerable y no se observa una correspondencia exacta. El eje de proteína se muestra en escala log10 para facilitar la lectura; la prueba se calcula con las mediciones originales.
+
+## 6. Correlación de Spearman
+
+Spearman evalúa la asociación monótona usando el orden de las observaciones. Se elige porque la proteína presenta asimetría y valores altos, y porque la pregunta no exige ajustar una recta. Su coeficiente rho varía entre −1 y 1: el signo indica la dirección y la magnitud describe la intensidad de la asociación por rangos. Un rho cero no descarta todas las formas posibles de relación.
+
+La hipótesis nula establece que la correlación de Spearman es cero. La alternativa bilateral establece que es distinta de cero. Se utiliza un nivel de significación de 0,05. Hay valores repetidos en ambas mediciones, por lo que se especifica `exact = FALSE` para obtener un valor p aproximado. Se asume independencia entre los registros; esta condición y la representatividad de la muestra no pueden garantizarse únicamente a partir del CSV. [Documentación de R](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/cor.test.html).
+
+```{r}
+#| label: prueba-spearman
+spearman <- cor.test(pares$glucosa_lcr, pares$proteina_lcr,
+                     method = "spearman", alternative = "two.sided",
+                     exact = FALSE)
+rho <- unname(spearman$estimate)
+resultado <- data.frame(
+  Pares = nrow(pares), Rho = rho, Valor_p = valor_p(spearman$p.value),
+  Nivel_significacion = "0,05",
+  Decision = if (spearman$p.value < 0.05) "Rechazar H0" else "No rechazar H0")
+kable(resultado, digits = 3, row.names = FALSE,
+      col.names = c("Pares", "Rho de Spearman", "Valor p aproximado", "Alfa", "Decisión"),
+      caption = "Cuadro 4. Asociación entre glucosa y proteína en LCR")
+```
+
+El coeficiente estimado es rho = `r numero(rho, 3)` y el valor p es `r valor_p(spearman$p.value)`. Al ser menor que 0,05, se rechaza la hipótesis de correlación nula. En los registros completos existe evidencia de asociación inversa por rangos: una glucosa más alta tiende a corresponder con una proteína más baja.
+
+El resultado no significa que una variable cause cambios en la otra. Tampoco expresa un porcentaje de cambio, una probabilidad de enfermedad ni una capacidad de diagnóstico. No se ajustó por edad, diagnóstico u otras características. El valor p indica evidencia frente a la hipótesis nula, pero no mide por sí mismo la importancia de la asociación. `cor.test()` no calcula un intervalo de confianza de Spearman en esta ejecución; por eso no se presenta uno como si hubiera sido estimado.
+
+## 7. Conclusiones
+
+1. Se encontraron `r length(glucosa)` valores de glucosa y `r length(proteina)` de proteína. La proteína presentó más datos faltantes, por lo que la correlación se limitó a `r nrow(pares)` pares completos.
+2. La glucosa tuvo mediana de `r numero(median(glucosa))` mg/dL y la proteína de `r numero(median(proteina))` mg/dL. La proteína mostró una asimetría marcada hacia concentraciones altas.
+3. Spearman mostró asociación inversa entre ambas mediciones (rho = `r numero(rho, 3)`; p `r valor_p(spearman$p.value)`). El signo concuerda con la tendencia observada en el gráfico de dispersión.
+4. La exclusión de `r sum(!incluidos)` registros por información incompleta y la falta de ajuste por otras variables limitan la interpretación. Los resultados describen esta base y no establecen causalidad ni permiten definir puntos de corte clínicos.
+
+## 8. Fuentes
+
+- Base `bac_aguda.csv`, proporcionada al grupo 03 en el curso de Sistematización y métodos estadísticos.
+- [Diccionario de la base ABM, Vanderbilt](https://hbiostat.org/data/repo/cabm): unidades de glucosa y proteína en LCR.
+- [Documentación oficial de R: `stats::cor.test`](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/cor.test.html): correlación de Spearman y valor p aproximado.

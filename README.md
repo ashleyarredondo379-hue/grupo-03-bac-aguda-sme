@@ -1,7 +1,7 @@
 # GRUPO 03 PC_4_3_bac_aguda
 
-**Curso:** Sistematización y métodos estadísticos  
-**Docente:** Dr. Castro López, Segundo Vicente  
+**Curso:** Sistematización y métodos estadísticos
+**Docente:** Dr. Castro López, Segundo Vicente
 **Sección:** Martes
 
 ## Integrantes
@@ -33,3 +33,5 @@ La PC 4.1 compara perfiles de edad y laboratorio entre 284 registros con cuatro 
 ## 3. Trabajo individual
 
 [Humberto Jesús Maidana Palaci](trabajos_individuales/Humberto_Maidana/)
+
+[Génesis Kassandra Vaca Gómez](trabajos_individuales/Genesis_Vaca/)
