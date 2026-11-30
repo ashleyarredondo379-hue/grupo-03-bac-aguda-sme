@@ -1,0 +1,232 @@
+---
+title: "Trabajo individual: edad y diagnóstico de meningitis bacteriana aguda"
+author: "Humberto Jesús Maidana Palaci"
+---
+
+**Curso:** Sistematización y métodos estadísticos  
+**Docente:** Dr. Castro López, Segundo Vicente  
+**Sección:** Martes
+
+## 1. Pregunta y objetivo
+
+¿Cómo se distribuye la edad en la base bac_aguda y qué diferencia existe entre la edad media de los registros con diagnóstico Presente y Ausente de meningitis bacteriana aguda?
+
+El objetivo es describir la edad y el diagnóstico registrado, presentar sus distribuciones y comparar las edades medias. Se utiliza la base asignada al grupo 03. Es un análisis secundario de datos observacionales; no se interviene sobre los pacientes.
+
+## 2. Importación y revisión de la base
+
+```{r}
+#| label: preparacion
+library(ggplot2)
+library(knitr)
+numero <- function(x, digitos = 2) {
+  formatC(x, format = "f", digits = digitos, decimal.mark = ",")
+}
+valor_p <- function(x) if (x < 0.001) "< 0,001" else numero(x, 4)
+theme_set(theme_minimal(base_size = 12))
+```
+
+```{r}
+#| label: importar-datos
+documento <- knitr::current_input(dir = TRUE)
+if ((length(documento) != 1L || is.na(documento) || !nzchar(documento)) &&
+    interactive() && requireNamespace("rstudioapi", quietly = TRUE) &&
+    rstudioapi::isAvailable()) {
+  documento <- rstudioapi::getSourceEditorContext()$path
+}
+raices <- getwd()
+if (length(documento) == 1L && !is.na(documento) && nzchar(documento)) {
+  raices <- unique(c(dirname(documento), raices))
+}
+raices <- unique(c(raices, dirname(raices), dirname(dirname(raices))))
+carpetas <- unique(c(raices, file.path(raices, "data"),
+                    file.path(raices, "datos"),
+                    file.path(raices, "data_para_estudiantes"),
+                    file.path(raices, "data_para_estudiantes_martes")))
+rutas <- file.path(carpetas, "bac_aguda.csv")
+disponibles <- rutas[file.exists(rutas)]
+if (!length(disponibles)) stop("Conserva bac_aguda.csv junto al QMD o en la carpeta data del proyecto.")
+base <- read.csv(disponibles[1], fileEncoding = "UTF-8",
+                 na.strings = c("", "NA"), check.names = FALSE,
+                 stringsAsFactors = FALSE)
+stopifnot(all(c("edad", "meningitis_bacteriana_aguda", "numero_caso") %in% names(base)))
+stopifnot(is.numeric(base$edad))
+stopifnot(all(na.omit(base$meningitis_bacteriana_aguda) %in% c("Ausente", "Presente")))
+edad_valida <- !is.na(base$edad) & is.finite(base$edad) & base$edad >= 0
+diagnostico_conocido <- !is.na(base$meningitis_bacteriana_aguda)
+incluidos <- edad_valida & diagnostico_conocido
+datos <- data.frame(
+  edad = base$edad[incluidos],
+  diagnostico = factor(base$meningitis_bacteriana_aguda[incluidos],
+                       levels = c("Ausente", "Presente")))
+edad_disponible <- base$edad[edad_valida]
+n_diagnostico <- sum(diagnostico_conocido)
+n_presentes <- sum(base$meningitis_bacteriana_aguda == "Presente", na.rm = TRUE)
+n_ausentes <- sum(base$meningitis_bacteriana_aguda == "Ausente", na.rm = TRUE)
+faltantes_edad_ausente <- sum(!edad_valida &
+  !is.na(base$meningitis_bacteriana_aguda) &
+  base$meningitis_bacteriana_aguda == "Ausente")
+stopifnot(nlevels(droplevels(datos$diagnostico)) == 2L)
+kable(data.frame(
+  Revision = c("Registros originales", "Variables originales", "Edad disponible",
+               "Edad faltante", "Diagnóstico conocido", "Diagnóstico faltante",
+               "Edad y diagnóstico disponibles", "Sin alguna de las dos variables",
+               "Identificadores de caso duplicados"),
+  Cantidad = c(nrow(base), ncol(base), sum(edad_valida), sum(is.na(base$edad)),
+              n_diagnostico, sum(!diagnostico_conocido), nrow(datos),
+              sum(!incluidos), sum(duplicated(base$numero_caso)))),
+  col.names = c("Revisión", "Cantidad"),
+  caption = "Cuadro 1. Disponibilidad de los datos y selección de registros")
+```
+
+La base tiene `r nrow(base)` registros y `r ncol(base)` variables. La descripción global de la edad utiliza los `r length(edad_disponible)` valores observados y la frecuencia del diagnóstico utiliza los `r n_diagnostico` registros con diagnóstico conocido. Las comparaciones entre edad y diagnóstico utilizan únicamente los `r nrow(datos)` registros que tienen ambas variables.
+
+Hay `r sum(is.na(base$edad))` edades faltantes y `r sum(!diagnostico_conocido)` diagnósticos faltantes. En esta base, las `r faltantes_edad_ausente` edades faltantes corresponden al diagnóstico Ausente. Por tanto, analizar solo registros completos cambia la composición de los grupos. No se reemplazan estos datos por cero ni se realizan imputaciones; se reconoce la posible selección introducida por las ausencias.
+
+La edad está expresada en años, según el [diccionario ABM de Vanderbilt](https://hbiostat.org/data/repo/cabm). Los decimales representan fracciones de año: por ejemplo, 0,5 años equivale aproximadamente a seis meses. Se conserva la precisión original, sin redondear edades antes del análisis. El CSV se mantiene sin cambios.
+
+## 3. Variables y procedimiento
+
+La edad es cuantitativa. El diagnóstico de meningitis bacteriana aguda es categórico con los niveles Ausente y Presente. Un diagnóstico faltante no se interpreta como Ausente.
+
+Se calculan frecuencias, porcentajes y medidas descriptivas. Los gráficos muestran la distribución de la edad y su relación con el diagnóstico. Como comparación complementaria, se aplica una prueba t de Welch bilateral, con nivel de significación de 0,05. Esta prueba compara medias sin imponer igualdad de varianzas; no compara directamente medianas ni la forma completa de las distribuciones. [Documentación de R](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/t.test.html).
+
+Se asume independencia entre registros. No hay identificadores de caso duplicados, pero esto no prueba por sí solo la independencia ni garantiza una muestra representativa de la población. La base no permite comprobar completamente el mecanismo que produjo los datos faltantes.
+
+## 4. Frecuencia del diagnóstico registrado
+
+```{r}
+#| label: frecuencia-diagnostico
+frecuencias <- data.frame(
+  Diagnostico = c("Ausente", "Presente", "Sin registro"),
+  Registros = c(n_ausentes, n_presentes, sum(!diagnostico_conocido)))
+frecuencias$Porcentaje_total <- 100 * frecuencias$Registros / nrow(base)
+frecuencias$Porcentaje_conocidos <- c(
+  numero(100 * n_ausentes / n_diagnostico),
+  numero(100 * n_presentes / n_diagnostico), "No corresponde")
+kable(frecuencias, digits = 2, row.names = FALSE,
+      col.names = c("Diagnóstico", "Registros", "% de los 581 registros",
+                    "% de los diagnósticos conocidos"),
+      caption = "Cuadro 2. Diagnóstico y datos sin registro")
+```
+
+El diagnóstico Presente aparece en `r n_presentes` registros: representa el `r numero(100 * n_presentes / n_diagnostico)` % de los `r n_diagnostico` diagnósticos conocidos. El diagnóstico Ausente aparece en `r n_ausentes` registros. Los `r sum(!diagnostico_conocido)` diagnósticos faltantes representan el `r numero(100 * sum(!diagnostico_conocido) / nrow(base))` % de la base original.
+
+Entre los `r nrow(datos)` registros con ambas variables, el porcentaje Presente es `r numero(100 * sum(datos$diagnostico == "Presente") / nrow(datos))` %. Este porcentaje difiere del calculado con todos los diagnósticos conocidos porque se excluyen registros sin edad. Ninguno de estos porcentajes constituye una estimación de la prevalencia en toda la población.
+
+## 5. Descripción de la edad
+
+```{r}
+#| label: resumen-edad
+resumen_edad <- function(x) {
+  data.frame(N = length(x), Media = mean(x), DE = sd(x), Mediana = median(x),
+             Q1 = unname(quantile(x, 0.25)), Q3 = unname(quantile(x, 0.75)),
+             Minimo = min(x), Maximo = max(x))
+}
+edad_ausente <- datos$edad[datos$diagnostico == "Ausente"]
+edad_presente <- datos$edad[datos$diagnostico == "Presente"]
+tabla_edad <- rbind(
+  cbind(Grupo = "Todas las edades disponibles", resumen_edad(edad_disponible)),
+  cbind(Grupo = "Edad y diagnóstico disponibles", resumen_edad(datos$edad)),
+  cbind(Grupo = "Ausente", resumen_edad(edad_ausente)),
+  cbind(Grupo = "Presente", resumen_edad(edad_presente)))
+kable(tabla_edad, digits = 2, row.names = FALSE,
+      caption = "Cuadro 3. Edad en años: total disponible y por diagnóstico")
+```
+
+En las `r length(edad_disponible)` edades disponibles, la media es `r numero(mean(edad_disponible))` años y la mediana es `r numero(median(edad_disponible))` años. La diferencia entre ambas medidas refleja la asimetría: muchos registros corresponden a edades bajas y un conjunto menor alcanza edades elevadas.
+
+Para la comparación por diagnóstico, la edad media es `r numero(mean(edad_presente))` años en Presente y `r numero(mean(edad_ausente))` años en Ausente. Las medianas son `r numero(median(edad_presente))` y `r numero(median(edad_ausente))` años, respectivamente. La desviación estándar (DE) muestra la variabilidad; Q1 y Q3 delimitan el 50 % central de las edades. Una mediana menor puede coexistir con una media relativamente cercana si hay valores altos que elevan esta última.
+
+```{r}
+#| label: histograma-edad
+#| fig-cap: "Figura 1. Distribución de las 500 edades disponibles."
+ggplot(data.frame(edad = edad_disponible), aes(x = edad)) +
+  geom_histogram(binwidth = 5, boundary = 0, fill = "#246D9A", color = "white") +
+  labs(x = "Edad (años)", y = "Número de registros")
+```
+
+Cada barra representa un intervalo de cinco años. Se observa una concentración en las edades menores y una cola hacia edades elevadas. Este gráfico incluye las edades observadas aunque falte el diagnóstico.
+
+```{r}
+#| label: cajas-edad
+#| fig-cap: "Figura 2. Edad por diagnóstico en los 420 registros completos."
+ggplot(datos, aes(x = diagnostico, y = edad, fill = diagnostico)) +
+  geom_boxplot(width = 0.55, outlier.alpha = 0.45) +
+  scale_fill_manual(values = c("Ausente" = "#246D9A", "Presente" = "#B96019")) +
+  labs(x = "Diagnóstico de meningitis bacteriana aguda", y = "Edad (años)") +
+  theme(legend.position = "none")
+```
+
+La línea central es la mediana y la caja contiene el 50 % central de las edades. Los puntos más allá de los bigotes son observaciones extremas según la regla del gráfico; no se eliminan por ese motivo. El grupo Presente concentra gran parte de sus registros en edades bajas, pero también contiene edades elevadas. Las distribuciones muestran solapamiento.
+
+## 6. Diagnóstico por grupos de edad
+
+```{r}
+#| label: grupos-edad
+datos$grupo_edad <- cut(datos$edad, breaks = c(-Inf, 1, 5, 18, Inf),
+                        labels = c("Menos de 1", "1 a menos de 5",
+                                   "5 a menos de 18", "18 o más"), right = FALSE)
+conteos <- table(datos$grupo_edad, datos$diagnostico)
+por_edad <- data.frame(
+  Grupo_edad = rownames(conteos), Ausente = as.integer(conteos[, "Ausente"]),
+  Presente = as.integer(conteos[, "Presente"]), Total = as.integer(rowSums(conteos)))
+por_edad$Porcentaje_presente <- 100 * por_edad$Presente / por_edad$Total
+kable(por_edad, digits = 2, row.names = FALSE,
+      col.names = c("Edad (años)", "Ausente", "Presente", "Total", "% Presente en el grupo"),
+      caption = "Cuadro 4. Diagnóstico por grupos de edad en los registros completos")
+```
+
+Los intervalos se utilizan para describir la base y no como puntos de corte diagnósticos. No se superponen: una edad de 5 años pertenece al intervalo 5 a menos de 18, y una de 18 pertenece a 18 o más. El porcentaje se calcula dentro de cada grupo de edad, usando únicamente registros con edad y diagnóstico conocidos.
+
+```{r}
+#| label: barras-por-edad
+#| fig-cap: "Figura 3. Porcentaje de diagnóstico Presente dentro de cada grupo de edad."
+por_edad$Grupo_edad <- factor(por_edad$Grupo_edad, levels = levels(datos$grupo_edad))
+ggplot(por_edad, aes(x = Grupo_edad, y = Porcentaje_presente)) +
+  geom_col(fill = "#246D9A", width = 0.65) +
+  geom_text(aes(label = paste0(numero(Porcentaje_presente, 1), " %")),
+            vjust = -0.45, size = 4) +
+  scale_y_continuous(limits = c(0, 100)) +
+  labs(x = "Grupo de edad (años)", y = "Diagnóstico Presente (%)")
+```
+
+En los menores de un año, `r por_edad$Presente[1]` de `r por_edad$Total[1]` registros tienen diagnóstico Presente (`r numero(por_edad$Porcentaje_presente[1])` %). En el grupo de 18 años o más son `r por_edad$Presente[4]` de `r por_edad$Total[4]` (`r numero(por_edad$Porcentaje_presente[4])` %). Estas proporciones describen los registros completos y pueden verse afectadas por las edades faltantes del grupo Ausente. No representan riesgos individuales ni un análisis ajustado por otros factores.
+
+## 7. Comparación de medias: prueba t de Welch
+
+La hipótesis nula establece que la edad media es igual en los grupos Presente y Ausente. La hipótesis alternativa establece que las medias son diferentes. Se calcula Presente menos Ausente y se rechaza la hipótesis nula si p es menor que 0,05.
+
+Aunque las edades son asimétricas, ambos grupos contienen más de 200 registros. La prueba se usa como aproximación para comparar medias, con varianzas estimadas por separado; su interpretación se acompaña de medianas y gráficos. No demuestra normalidad ni corrige el posible sesgo asociado a los datos faltantes.
+
+```{r}
+#| label: prueba-welch
+welch <- t.test(edad_presente, edad_ausente, alternative = "two.sided",
+                var.equal = FALSE, conf.level = 0.95)
+diferencia <- mean(edad_presente) - mean(edad_ausente)
+kable(data.frame(
+  Comparacion = "Edad media: Presente menos Ausente", Diferencia = diferencia,
+  IC95_inferior = welch$conf.int[1], IC95_superior = welch$conf.int[2],
+  t = unname(welch$statistic), gl = unname(welch$parameter),
+  Valor_p = valor_p(welch$p.value)), digits = 3, row.names = FALSE,
+  col.names = c("Comparación", "Diferencia (años)", "IC 95 % inferior",
+                "IC 95 % superior", "t", "gl", "Valor p"),
+  caption = "Cuadro 5. Comparación de edad mediante t de Welch")
+```
+
+La diferencia estimada es `r numero(diferencia)` años, con IC del 95 % de `r numero(welch$conf.int[1])` a `r numero(welch$conf.int[2])` años. El valor p es `r valor_p(welch$p.value)`, mayor que 0,05; por tanto, no se rechaza la hipótesis de igualdad de medias. El intervalo incluye cero y es compatible con diferencias en ambas direcciones.
+
+Esto no prueba que las medias sean iguales y tampoco significa que las distribuciones completas coincidan. Las medianas y los gráficos muestran diferencias en la concentración de edades, pero la prueba realizada evalúa únicamente las medias. Los resultados se limitan al análisis sin ajuste de los registros completos; la extrapolación depende de supuestos de muestreo e independencia no comprobados en su totalidad.
+
+## 8. Conclusiones
+
+1. Se dispone de `r length(edad_disponible)` edades, `r n_diagnostico` diagnósticos y `r nrow(datos)` registros con ambas variables. Los denominadores se mantuvieron separados según el análisis.
+2. Hay `r n_presentes` diagnósticos Presente, el `r numero(100 * n_presentes / n_diagnostico)` % de los diagnósticos conocidos. No se consideran los diagnósticos faltantes como Ausente.
+3. En los registros completos, las edades medias son `r numero(mean(edad_presente))` años para Presente y `r numero(mean(edad_ausente))` para Ausente. La prueba de Welch no encontró evidencia suficiente de diferencia de medias al nivel 0,05 (p = `r valor_p(welch$p.value)`).
+4. La asimetría de las edades y la ausencia de edad en `r faltantes_edad_ausente` registros con diagnóstico Ausente limitan la interpretación. Los resultados describen esta base y no establecen causalidad, equivalencia entre grupos ni prevalencia poblacional.
+
+## 9. Fuentes
+
+- Base `bac_aguda.csv`, proporcionada en el curso de Sistematización y métodos estadísticos.
+- [Diccionario de la base ABM, Vanderbilt](https://hbiostat.org/data/repo/cabm): unidad de la edad y variables de la base de referencia.
+- [Documentación oficial de R: `stats::t.test`](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/t.test.html): comparación de medias mediante Welch.
